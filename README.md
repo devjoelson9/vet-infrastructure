@@ -1,205 +1,156 @@
-# 🐾 Sistema de Gestão Veterinária — Infraestrutura & Orquestração
+# Infraestrutura — Sistema de Gestão Veterinária
 
-Este repositório contém o Docker Compose, as variáveis de ambiente e a documentação de orquestração do **Sistema de Gestão Veterinária**.
+Docker Compose que sobe o sistema completo: quatro microsserviços Spring Boot (identidade, clínico, agendamento e faturamento), frontend React, API Gateway em Nginx, um PostgreSQL por serviço, RabbitMQ e Mailpit.
 
-A arquitetura usa microsserviços desacoplados com **Database-per-Service** (PostgreSQL isolado por serviço), comunicação assíncrona via **RabbitMQ** e ponto único de entrada com **API Gateway (Nginx)**.
+## Como rodar
 
-## ✅ Status da integração
-
-| Serviço | Situação | Observação |
-|---|---|---|
-| `vet-identidade-service` | ✅ Integrado | Autenticação/JWT, tutores, animais, usuários internos, e-mail (Mailpit). |
-| `vet-clinico-service` | ✅ Integrado | Atendimentos, medicamentos, catálogo, prescrições e publicação de eventos. |
-| `vet-agendamento-service` | ✅ Integrado | Agendamentos/disponibilidades e chamadas HTTP ao serviço de identidade. |
-| `vet-frontend-web` | ✅ Integrado | Build Vite servido pelo Nginx e consumindo o gateway em `/api`. |
-| `vet-api-gateway` | ✅ Integrado | Roteia `/` (frontend) e `/api/v1/**` (microsserviços). |
-| `vet-faturamento-service` | ✅ Integrado | Container, banco próprio e rota de pagamentos no gateway. Consulta o atendimento/valor no clínico e conclui o agendamento via HTTP. |
-
-## 🔗 Como os serviços conversam
-
-```text
-Navegador
-   │  http://localhost:8000/
-   v
-┌──────────────────────┐
-│  api-gateway (Nginx) │
-│  :80                 │
-└──────┬───────────────┘
-       │ /api/v1/** (HTTP, JWT no header Authorization)
-       ├──────────────────────────────► servico-identidade :8080 ──► bd-identidade
-       ├──────────────────────────────► servico-clinico    :8080 ──► bd-clinico ──┐
-       ├──────────────────────────────► servico-agendamento:8080 ──► bd-agendamento
-       └──────────────────────────────► servico-faturamento:8080 ──► bd-faturamento
-                                                │
-                                                │ HTTP (RestClient, JWT repassado)
-                                                ├──────────────► servico-clinico
-                                                └──────────────► servico-agendamento
-```
-
-### 1. Frontend → Gateway
-O frontend é compilado com `VITE_API_BASE_URL=/api` e faz chamadas relativas (`/api/v1/...`). Como ele é servido pelo mesmo Nginx do gateway, não há CORS no navegador.
-
-### 2. Gateway → Microsserviços
-O Nginx roteia pelo prefixo do recurso, preservando o path original:
-
-| Prefixo | Destino |
-|---|---|
-| `/` | `interface-web:80` |
-| `/api/v1/auth`, `/api/v1/tutores`, `/api/v1/admin`, `/api/v1/recepcionista`, `/api/v1/veterinario` | `servico-identidade:8080` |
-| `/api/v1/atendimentos`, `/api/v1/medicamentos`, `/api/v1/catalogo-itens` | `servico-clinico:8080` |
-| `/api/v1/atendimentos/{id}/pagamentos` | `servico-faturamento:8080` (regra de maior prioridade no Nginx) |
-| `/api/v1/agendamentos`, `/api/v1/disponibilidades` | `servico-agendamento:8080` |
-| `/api/actuator/health` | `servico-agendamento:8080/actuator/health` |
-
-### 3. Agendamento → Identidade (síncrono)
-O `IdentidadeClient` usa `RestClient` com `IDENTIDADE_BASE_URL=http://servico-identidade:8080` e repassa o header `Authorization` recebido para validar tutor/animal.
-
-### 4. Clínico → RabbitMQ (assíncrono)
-O serviço clínico publica no exchange `vet.events` (topic) as routing keys:
-- `atendimento.iniciado`
-- `atendimento.realizado`
-- `atendimento.cancelado`
-
-O serviço de agendamento consome esses eventos para atualizar o status do agendamento.
-
-### 5. Faturamento → Clínico e Agendamento (síncrono)
-O faturamento não mantém cópia dos atendimentos. Ao registrar um pagamento ele:
-1. consulta `GET /api/v1/atendimentos/{id}` no clínico (`CLINICO_SERVICE_URL`) para validar o status `FINALIZADO` e obter o valor total calculado;
-2. grava o pagamento no `db_faturamento`;
-3. chama `PATCH /api/v1/agendamentos/{id}/status` (`AGENDAMENTO_SERVICE_URL`) para levar o agendamento a `CONCLUIDO`.
-
-O header `Authorization` recebido do gateway é repassado nas duas chamadas.
-
-> **JWT compartilhado:** identidade assina os tokens; clínico, agendamento e faturamento validam com o **mesmo** `JWT_SECRET`. Alterar o segredo em apenas um serviço quebra a autenticação entre eles.
-
-## 📂 Estrutura de diretórios
-
-```text
-workspace-vet/
-├── vet-infrastructure/              # Este repositório (orquestração Docker)
-├── vet-frontend-web/                # Interface React/Vite
-├── vet-api-gateway/                 # Nginx (proxy reverso)
-├── vet-identidade-service/          # Spring Boot
-├── vet-clinico-service/             # Spring Boot
-├── vet-agendamento-service/         # Spring Boot
-└── vet-faturamento-service/         # Spring Boot (faturamento e pagamentos)
-```
-
-## 🛠️ Pré-requisitos
-
-- Docker Desktop 20.10+
-- Docker Compose v2+
-- Git
-
-## 🚀 Como executar
+Requisitos: Docker Desktop com Compose v2.
 
 ```bash
 cd vet-infrastructure
-cp .env.example .env   # ajuste se necessário
+cp .env.example .env
 docker compose up -d --build
 ```
 
-Acompanhe a inicialização:
+No PowerShell, use `Copy-Item .env.example .env` no lugar do `cp`.
+
+A primeira execução baixa dependências Maven/npm e demora alguns minutos. Para acompanhar:
 
 ```bash
 docker compose ps
 docker compose logs -f
 ```
 
-A primeira execução baixa dependências Maven/npm e pode levar alguns minutos. O `docker-compose.override.yml` já publica as portas de acesso local.
+O `docker-compose.override.yml` publica as portas de acesso local e é carregado automaticamente.
 
-## 🌐 Endereços e portas
+## Acessos
 
-### Aplicação
-
-| Serviço | URL local | Descrição |
-|---|---|---|
-| Frontend | http://localhost:8000 | Interface web (via gateway) |
-| API Gateway | http://localhost:8000/api/v1 | Ponto único da API |
-| RabbitMQ Management | http://localhost:15672 | Filas/exchanges (usuário/senha do `.env`) |
-| Mailpit (e-mails) | http://localhost:8025 | Caixa de e-mail local (recuperação de senha) |
-
-### Bancos (acesso com cliente SQL)
-
-| Banco | Database | Porta no host |
-|---|---|---:|
-| Identidade | `db_identidade` | `5431` |
-| Clínico | `db_clinico` | `5435` |
-| Agendamento | `db_agendamento` | `5433` |
-| Faturamento | `db_faturamento` | `5434` |
-
-### Acesso direto aos microsserviços (debug)
-
-| Serviço | URL local |
+| O que | URL |
 |---|---|
-| Identidade | http://localhost:8081 |
-| Clínico | http://localhost:8082 |
-| Agendamento | http://localhost:8084 |
-| Faturamento | http://localhost:8085 |
+| Aplicação (frontend + API) | http://localhost:8000 |
+| RabbitMQ Management | http://localhost:15672 |
+| Mailpit (e-mails de teste) | http://localhost:8025 |
 
-> Em uso normal, acesse sempre pelo gateway (`http://localhost:8000/api/v1/...`).
+Bancos, para acesso com cliente SQL: `localhost:5431` (identidade), `5435` (clínico), `5433` (agendamento), `5434` (faturamento). Usuário e senha vêm de `POSTGRES_USER` / `POSTGRES_PASSWORD`.
 
-## 🧪 Verificando a integração
+Em uso normal, chame a API pelo gateway: `http://localhost:8000/api/v1/...`.
 
-```bash
-# Gateway + serviço de agendamento respondendo
-curl http://localhost:8000/api/actuator/health
+## Variáveis de ambiente
 
-# Rota protegida do identidade: deve retornar 401 (prova que o gateway roteou)
-curl -i http://localhost:8000/api/v1/tutores/me
+Todas ficam no `.env` (copiado de `.env.example`). Os valores do exemplo funcionam para desenvolvimento local.
 
-# Rota protegida do clínico: deve retornar 401
-curl -i http://localhost:8000/api/v1/atendimentos
+### Banco de dados
 
-# Rota protegida do agendamento: deve retornar 401
-curl -i http://localhost:8000/api/v1/agendamentos
-
-# Rota protegida do faturamento: deve retornar 401 (pagamento de um atendimento)
-curl -i http://localhost:8000/api/v1/atendimentos/1/pagamentos
-
-# Rota inexistente: 404 explícito do gateway
-curl -i http://localhost:8000/api/v1/rota-inexistente
-```
-
-No RabbitMQ Management (`http://localhost:15672`), após iniciar/finalizar um atendimento, confira o exchange `vet.events`.
-
-## 🛠️ Comandos úteis
-
-```bash
-# Parar mantendo dados
-docker compose stop
-
-# Derrubar containers e rede
-docker compose down
-
-# Reset total (apaga volumes/bancos)
-docker compose down -v
-
-# Rebuild de um serviço específico
-docker compose up -d --build servico-clinico
-
-# Rebuild do faturamento (inclui o banco na primeira subida)
-docker compose up -d --build servico-faturamento
-
-# Logs de um serviço
-docker compose logs -f servico-agendamento
-```
-
-## 🩺 Problemas comuns
-
-| Sintoma | Causa provável | Solução |
+| Variável | Padrão | Descrição |
 |---|---|---|
-| `401` em todos os serviços | `JWT_SECRET` diferente entre containers | Use o mesmo valor no `.env` e recrie identidade, clínico, agendamento e faturamento. |
-| Gateway retorna `502` | Microsserviço ainda subindo ou com erro | `docker compose logs -f servico-X`; aguarde o healthcheck. |
-| Frontend chama `localhost:8080` | Build antigo com `.env` desatualizado | `docker compose build --no-cache interface-web` e suba de novo. |
-| `404` em rota existente | Prefixo não mapeado no `nginx.conf` | Adicione o `location` correspondente e recrie o gateway. |
-| Agendamento não acha tutor | `IDENTIDADE_BASE_URL` incorreto | Deve ser `http://servico-identidade:8080` dentro do Docker. |
-| Faturamento retorna `404` ao registrar pagamento | Atendimento inexistente no serviço clínico | Confira o `id` do atendimento e o `CLINICO_SERVICE_URL`. |
-| Faturamento recusa o pagamento | Atendimento ainda não está `FINALIZADO` | Finalize o atendimento no serviço clínico antes de faturar (RN14). |
-| Faturamento não consegue concluir o agendamento | `AGENDAMENTO_SERVICE_URL` vazio/incorreto | Deve ser `http://servico-agendamento:8080` dentro do Docker. |
+| `POSTGRES_USER` | `vet_user` | Usuário criado em todos os bancos |
+| `POSTGRES_PASSWORD` | `vet_password` | Senha desse usuário |
+| `POSTGRES_DB_IDENTIDADE` | `db_identidade` | Banco do serviço de identidade |
+| `POSTGRES_DB_CLINICO` | `db_clinico` | Banco do serviço clínico |
+| `POSTGRES_DB_AGENDAMENTO` | `db_agendamento` | Banco do serviço de agendamento |
+| `POSTGRES_DB_FATURAMENTO` | `db_faturamento` | Banco do serviço de faturamento |
+| `POSTGRES_PORT_*` | `5431`–`5435` | Porta de cada banco no host |
 
-## 🛡️ Segurança
+### Mensageria
 
-- O arquivo `.env` contém credenciais locais e **não deve ser commitado**.
-- `.env.example` deve conter apenas valores genéricos.
-- Em produção, remova o `docker-compose.override.yml` (ou não publique bancos/serviços internos) e troque todos os segredos.
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | `guest` | Credenciais do RabbitMQ |
+| `RABBITMQ_AMQP_PORT` | `5672` | Porta AMQP no host |
+| `RABBITMQ_MANAGEMENT_PORT` | `15672` | Porta da interface de administração |
+
+O serviço clínico publica eventos de atendimento no exchange `vet.events`; o agendamento consome.
+
+### Autenticação
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `JWT_SECRET` | (chave de exemplo) | Segredo HMAC compartilhado por todos os serviços. Mínimo de 32 bytes |
+| `JWT_ACCESS_TOKEN_EXPIRATION_MS` | `900000` | Validade do access token (15 min) |
+| `JWT_REFRESH_TOKEN_EXPIRATION_MS` | `604800000` | Validade do refresh token (7 dias) |
+
+O `JWT_SECRET` precisa ser igual em identidade, clínico, agendamento e faturamento. A identidade assina os tokens e os demais validam.
+
+### Rede e frontend
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `GATEWAY_PORT` | `8000` | Porta do gateway no host |
+| `CORS_ALLOWED_ORIGIN` | `http://localhost:8000` | Origem liberada no CORS |
+| `FRONTEND_URL` | `http://localhost:8000` | URL usada nos links enviados por e-mail |
+
+### E-mail
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `MAIL_HOST` | `mailpit` | Servidor SMTP |
+| `MAIL_PORT` | `1025` | Porta SMTP |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | vazio | Credenciais SMTP |
+| `MAIL_SMTP_AUTH` | `false` | Exige autenticação |
+| `MAIL_SMTP_STARTTLS` | `false` | Usa STARTTLS (porta 587) |
+| `MAIL_SMTP_SSL` | `false` | Usa SSL direto (porta 465) |
+| `MAIL_FROM` | `noreply@vet.local` | Remetente das mensagens |
+
+Por padrão os e-mails caem no Mailpit. Para envio real com Gmail, siga o passo a passo comentado no `.env.example` (senha de app + porta 465 com SSL).
+
+### Portas opcionais de acesso direto
+
+Definidas no `docker-compose.override.yml`: `MAILPIT_SMTP_PORT` (1025), `MAILPIT_UI_PORT` (8025), `IDENTIDADE_PORT` (8081), `CLINICO_PORT` (8082), `AGENDAMENTO_PORT` (8084) e `FATURAMENTO_PORT` (8085).
+
+## Roteamento no gateway
+
+| Prefixo | Destino |
+|---|---|
+| `/` | frontend |
+| `/api/v1/auth`, `/tutores`, `/admin`, `/recepcionista`, `/veterinario` | identidade |
+| `/api/v1/atendimentos`, `/medicamentos`, `/catalogo-itens` | clínico |
+| `/api/v1/atendimentos/{id}/pagamentos` | faturamento |
+| `/api/v1/agendamentos`, `/disponibilidades` | agendamento |
+
+O faturamento não guarda cópia dos atendimentos: consulta o valor no clínico e, ao registrar o pagamento, conclui o agendamento via HTTP. As chamadas internas repassam o header `Authorization` recebido pelo gateway.
+
+## Teste rápido
+
+```bash
+curl -i http://localhost:8000/api/actuator/health   # 200
+curl -i http://localhost:8000/api/v1/tutores/me     # 401 sem token
+```
+
+## Comandos úteis
+
+```bash
+docker compose stop                     # parar mantendo os dados
+docker compose down                     # remover containers e rede
+docker compose down -v                  # apagar também os volumes (bancos)
+docker compose logs -f servico-clinico  # logs de um serviço
+docker compose up -d --build servico-clinico
+```
+
+## Problemas comuns
+
+| Sintoma | Causa provável |
+|---|---|
+| `401` em todos os serviços | `JWT_SECRET` diferente entre containers |
+| `502` no gateway | microsserviço ainda subindo ou com erro — veja os logs |
+| Agendamento não encontra tutor | `IDENTIDADE_BASE_URL` deve ser `http://servico-identidade:8080` dentro do Docker |
+| Faturamento recusa pagamento | atendimento ainda não está `FINALIZADO` |
+| Frontend chamando `localhost:8080` | build antigo; rode `docker compose build --no-cache interface-web` |
+
+## Estrutura dos repositórios
+
+Os serviços ficam em repositórios irmãos a este, e o Compose os referencia via `../`:
+
+```text
+workspace-vet/
+├── vet-infrastructure/
+├── vet-frontend-web/
+├── vet-api-gateway/
+├── vet-identidade-service/
+├── vet-clinico-service/
+├── vet-agendamento-service/
+└── vet-faturamento-service/
+```
+
+## Segurança
+
+O `.env` contém credenciais locais.
