@@ -124,6 +124,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:-uma-chave-secreta-muito-longa-e-segura-para-hmac-sha256-com-pelo-menos-256-bits}
       JWT_ACCESS_TOKEN_EXPIRATION_MS: ${JWT_ACCESS_TOKEN_EXPIRATION_MS:-900000}
       JWT_REFRESH_TOKEN_EXPIRATION_MS: ${JWT_REFRESH_TOKEN_EXPIRATION_MS:-604800000}
+      # Fuso do consultório: imagens JRE rodam em UTC por padrão
+      TZ: America/Sao_Paulo
+      JAVA_TOOL_OPTIONS: -Duser.timezone=America/Sao_Paulo
       CORS_ALLOWED_ORIGIN: ${CORS_ALLOWED_ORIGIN:-http://localhost}
       # E-mail: padrão Mailpit (dev). Para Gmail/Resend, preencha o .env.
       MAIL_HOST: ${MAIL_HOST:-mailpit}
@@ -162,6 +165,9 @@ services:
       DB_USER: ${POSTGRES_USER:-vet_user}
       DB_PASS: ${POSTGRES_PASSWORD:-vet_password}
       JWT_SECRET: ${JWT_SECRET:-uma-chave-secreta-muito-longa-e-segura-para-hmac-sha256-com-pelo-menos-256-bits}
+      # Fuso do consultório: imagens JRE rodam em UTC por padrão
+      TZ: America/Sao_Paulo
+      JAVA_TOOL_OPTIONS: -Duser.timezone=America/Sao_Paulo
       # Consultas síncronas à identidade e ao agendamento durante o atendimento
       IDENTIDADE_BASE_URL: http://servico-identidade:8080
       AGENDAMENTO_BASE_URL: http://servico-agendamento:8080
@@ -197,6 +203,9 @@ services:
       DB_USER: ${POSTGRES_USER:-vet_user}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-vet_password}
       JWT_SECRET: ${JWT_SECRET:-uma-chave-secreta-muito-longa-e-segura-para-hmac-sha256-com-pelo-menos-256-bits}
+      # Fuso do consultório: imagens JRE rodam em UTC por padrão
+      TZ: America/Sao_Paulo
+      JAVA_TOOL_OPTIONS: -Duser.timezone=America/Sao_Paulo
       # Chamadas HTTP síncronas para validar tutor/animal
       IDENTIDADE_BASE_URL: http://servico-identidade:8080
       # Consome eventos de atendimento publicados pelo serviço clínico
@@ -305,6 +314,9 @@ services:
       DB_USER: ${POSTGRES_USER:-vet_user}
       DB_PASS: ${POSTGRES_PASSWORD:-vet_password}
       JWT_SECRET: ${JWT_SECRET:-uma-chave-secreta-muito-longa-e-segura-para-hmac-sha256-com-pelo-menos-256-bits}
+      # Fuso do consultório: imagens JRE rodam em UTC por padrão
+      TZ: America/Sao_Paulo
+      JAVA_TOOL_OPTIONS: -Duser.timezone=America/Sao_Paulo
       # Fonte da verdade dos atendimentos e do valor calculado (RN13)
       CLINICO_SERVICE_URL: http://servico-clinico:8080
       # Chamada HTTP ao serviço de agendamento para concluir o agendamento
